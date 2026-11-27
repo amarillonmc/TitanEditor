@@ -1,97 +1,77 @@
-﻿using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
-using System.Drawing;
-using System.Text;
+using System;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace TitanEditor.Account
 {
     public partial class Account : Form
     {
+        public string name;
+
         public Account()
         {
             InitializeComponent();
+            tbox_Account.MaxLength = tbox_Name.MaxLength = tbox_Password.MaxLength = 10;
+            tbox_Email.MaxLength = tbox_Question.MaxLength = tbox_Answer.MaxLength = 50;
+            tbox_Password.UseSystemPasswordChar = true;
         }
-
-        public string name;
-        bool edit = false;
 
         private void Account_Load(object sender, EventArgs e)
         {
-            if (name != null)
+            if (name == null) return;
+
+            tbox_Account.Text = name;
+            tbox_Account.ReadOnly = true;
+            var db = DBLite.dbMe;
+            try
             {
-                edit = true;
-                tbox_Account.Text = name;
-                tbox_Account.ReadOnly = true;
-                if (ini.MD5 == false)
-                {
-                    DBLite.dbMe.Read("SELECT memb__pwd,memb_name,mail_addr,fpas_ques,fpas_answ FROM MEMB_INFO WHERE memb___id = '" + name + "'");
-                    DBLite.dbMe.Fetch();
-                    tbox_Password.Text = DBLite.dbMe.GetAsString("memb__pwd");
-                    tbox_Name.Text = DBLite.dbMe.GetAsString("memb_name");
-                    tbox_Email.Text = DBLite.dbMe.GetAsString("mail_addr");
-                    tbox_Question.Text = DBLite.dbMe.GetAsString("fpas_ques");
-                    tbox_Answer.Text = DBLite.dbMe.GetAsString("fpas_answ");
-                }
-                else
-                {
-                    DBLite.dbMe.Read("SELECT memb_name,mail_addr,fpas_ques,fpas_answ FROM MEMB_INFO WHERE memb___id = '" + name + "'");
-                    DBLite.dbMe.Fetch();
-                    tbox_Name.Text = DBLite.dbMe.GetAsString("memb_name");
-                    tbox_Email.Text = DBLite.dbMe.GetAsString("mail_addr");
-                    tbox_Question.Text = DBLite.dbMe.GetAsString("fpas_ques");
-                    tbox_Answer.Text = DBLite.dbMe.GetAsString("fpas_answ");
-                }
-                DBLite.dbMe.Close();
+                db.Read("SELECT memb_name,mail_addr,fpas_ques,fpas_answ FROM MEMB_INFO WHERE memb___id=?", name);
+                if (!db.Fetch()) throw new InvalidOperationException("Account not found.");
+                tbox_Name.Text = db.GetAsString("memb_name");
+                tbox_Email.Text = db.GetAsString("mail_addr");
+                tbox_Question.Text = db.GetAsString("fpas_ques");
+                tbox_Answer.Text = db.GetAsString("fpas_answ");
             }
+            finally { db.Close(); }
+        }
+
+        internal void SaveChanges()
+        {
+            string id = name ?? tbox_Account.Text;
+            if (!Regex.IsMatch(id, @"\A[A-Za-z0-9_]{1,10}\z"))
+                throw new ArgumentException("Use 1 to 10 letters, digits or underscores for the account ID.");
+
+            string display = tbox_Name.Text, mail = tbox_Email.Text;
+            string question = tbox_Question.Text, answer = tbox_Answer.Text;
+            string password = tbox_Password.Text;
+            if (name == null || password.Length > 0)
+            {
+                byte[] salt;
+                byte[] hash = DBLite.CreatePasswordHash(password, out salt);
+                if (name == null)
+                {
+                    DBLite.dbMe.ExecuteRequired(
+                        "INSERT INTO MEMB_INFO (memb___id,memb__pwd,pwd_salt,pwd_iterations,memb_name,sno__numb," +
+                        "mail_addr,fpas_ques,fpas_answ,appl_days,modi_days,out__days,true_days,mail_chek,bloc_code,ctl1_code) " +
+                        "VALUES (?,?,?,?,?,?,?,?,?,NOW(),NOW(),NOW(),NOW(),'1','0','0')",
+                        id, hash, salt, DBLite.PasswordIterations, display, DBLite.CreatePersonalId(), mail, question, answer);
+                }
+                else if (DBLite.dbMe.ExecuteRequired(
+                        "UPDATE MEMB_INFO SET memb_name=?,mail_addr=?,fpas_ques=?,fpas_answ=?,memb__pwd=?," +
+                        "pwd_salt=?,pwd_iterations=?,modi_days=NOW() WHERE memb___id=?",
+                        display, mail, question, answer, hash, salt, DBLite.PasswordIterations, id) != 1)
+                    throw new InvalidOperationException("Account no longer exists.");
+            }
+            else if (DBLite.dbMe.ExecuteRequired("UPDATE MEMB_INFO SET memb_name=?,mail_addr=?,fpas_ques=?,fpas_answ=?,modi_days=NOW() WHERE memb___id=?",
+                    display, mail, question, answer, id) != 1)
+                throw new InvalidOperationException("Account no longer exists.");
         }
 
         private void button_Ok_Click(object sender, EventArgs e)
         {
-            if (edit == false)
-            {
-                if (ini.MD5 == false)
-                {
-                    DBLite.dbMe.Exec("INSERT INTO MEMB_INFO (memb___id,memb__pwd,memb_name,sno__numb,mail_addr,fpas_ques,fpas_answ,appl_days,modi_days,out__days,true_days,mail_chek,bloc_code,ctl1_code) VALUES ('" + tbox_Account.Text + "','" + tbox_Password.Text + "','" + tbox_Name + "','1','" + tbox_Email.Text + "','" + tbox_Question.Text + "','" + tbox_Answer.Text + "','20080101','20080101','20080101','20080101','1','0','0')");
-                    DBLite.dbMe.Close();
-                }
-                else
-                {
-                    DBLite.dbMe.Exec("INSERT INTO MEMB_INFO (memb___id,memb_name,sno__numb,mail_addr,fpas_ques,fpas_answ,appl_days,modi_days,out__days,true_days,mail_chek,bloc_code,ctl1_code) VALUES ('" + tbox_Account.Text + "','" + tbox_Name.Text + "','1','" + tbox_Email.Text + "','" + tbox_Question.Text + "','" + tbox_Answer.Text + "','20080101','20080101','20080101','20080101','1','0','0')");
-                    DBLite.dbMe.Close();
-                    DBLite.dbMe.Exec("EXEC Encript '" + tbox_Password.Text + "','" + tbox_Account.Text + "'");
-                    DBLite.dbMe.Close();
-                }
-                MessageBox.Show("Account Added", "Titan Editor", MessageBoxButtons.OK);
-                DialogResult = DialogResult.OK;
-                Close();
-            }
-            else
-            {
-                if (ini.MD5 == false)
-                {
-                    string Pass = "";
-                    if(tbox_Password.Text.Length > 0)
-                        Pass = "memb__pwd = '" + tbox_Password.Text + "',";
-                    DBLite.dbMe.Exec("UPDATE MEMB_INFO SET " + Pass + "memb_name = '" + tbox_Name.Text + "',mail_addr = '" + tbox_Email.Text + "',fpas_ques = '" + tbox_Question.Text + "',fpas_answ = '" + tbox_Answer.Text + "' WHERE memb___id = '" + name + "'");
-                    DBLite.dbMe.Close();
-                }
-                else
-                {
-                    DBLite.dbMe.Exec("UPDATE MEMB_INFO SET memb_name = '" + tbox_Name.Text + "',mail_addr = '" + tbox_Email.Text + "',fpas_ques = '" + tbox_Question.Text + "',fpas_answ = '" + tbox_Answer.Text + "' WHERE memb___id = '" + name + "'");
-                    DBLite.dbMe.Close();
-                    if (tbox_Password.Text.Length > 0)
-                    {
-                        DBLite.dbMe.Exec("EXEC Encript '" + tbox_Password.Text + "','" + tbox_Account.Text + "'");
-                        DBLite.dbMe.Close();
-                    }
-                }
-                MessageBox.Show("Account Updated","Titan Editor",MessageBoxButtons.OK);
-                DialogResult = DialogResult.Cancel;
-                Close();
-            }
+            SaveChanges();
+            DialogResult = DialogResult.OK;
+            Close();
         }
 
         private void button_Cancel_Click(object sender, EventArgs e)

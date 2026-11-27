@@ -22,7 +22,7 @@ namespace TitanEditor
             listView1.Items.Clear();
             if (isAccount == false)
             {
-                DBLite.dbMu.Read("SELECT AccountID,Name FROM Character WHERE Name Like '" + textBox1.Text + "%' ORDER BY Name");
+                DBLite.dbMu.Read("SELECT AccountID,Name FROM `Character` WHERE Name LIKE ? ORDER BY Name", textBox1.Text + "%");
                 while (DBLite.dbMu.Fetch())
                 {
                     listView1.Items.Add(DBLite.dbMu.GetAsString("AccountID")).SubItems.Add(DBLite.dbMu.GetAsString("Name"));
@@ -31,7 +31,7 @@ namespace TitanEditor
             }
             else
             {
-                DBLite.dbMe.Read("SELECT memb___id FROM MEMB_INFO WHERE memb___id Like '" + textBox1.Text + "%' ORDER BY memb___id");
+                DBLite.dbMe.Read("SELECT memb___id FROM MEMB_INFO WHERE memb___id LIKE ? ORDER BY memb___id", textBox1.Text + "%");
                 while (DBLite.dbMe.Fetch())
                 {
                     listView1.Items.Add(DBLite.dbMe.GetAsString("memb___id"));

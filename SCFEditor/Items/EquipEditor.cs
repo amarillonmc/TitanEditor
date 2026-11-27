@@ -13,6 +13,12 @@ namespace TitanEditor
     {
         ArrayList itemTypes = new ArrayList();
         EquipItem editItem = null;
+        private class CatalogChoice
+        {
+            internal string Name;
+            internal string CodeType;
+            public override string ToString() { return Name; }
+        }
 
         byte defDurability = 0xFF;
 
@@ -77,15 +83,16 @@ namespace TitanEditor
         private void cboEquipType_SelectedIndexChanged(object sender, EventArgs e)
         {
             EquipItemType itemType = (EquipItemType)cboEquipType.SelectedItem;
+            if (itemType == null) return;
             if (itemType.ItemNames == null)
             {
                 itemType.ItemNames = new ArrayList();
                 loadItemNamesByType(itemType.ItemNames, itemType.TypeId);
             }
             cboEquipName.Items.Clear();
-            foreach (string name in itemType.ItemNames)
+            foreach (CatalogChoice choice in itemType.ItemNames)
             {
-                cboEquipName.Items.Add(name);
+                cboEquipName.Items.Add(choice);
             }
 
             comboHarmony.Items.Clear();
@@ -131,11 +138,12 @@ namespace TitanEditor
         protected bool loadItemNamesByType(IList itemNames, byte typeId)
         {
 
-            itemTypes.Clear();
-            DBLite.mdb.Read("select Name from MuItem where Type = " + Convert.ToString(typeId) + " order by UniQue");
+            itemNames.Clear();
+            DBLite.mdb.Read("SELECT [UniQue],[Name] FROM MuItem WHERE [Type]=? ORDER BY [UniQue]", (int)typeId);
             while (DBLite.mdb.Fetch())
             {
-                itemNames.Add(DBLite.mdb.GetAsString("Name"));
+                itemNames.Add(new CatalogChoice { Name=DBLite.mdb.GetAsString("Name"),
+                    CodeType=EquipItem.getItemCodeType(DBLite.mdb.GetAsInteger("UniQue"),typeId) });
             }
             DBLite.mdb.Close();
             return true;
@@ -329,13 +337,9 @@ namespace TitanEditor
 
         private void cboEquipName_TextChanged(object sender, EventArgs e)
         {
-            string itemName = cboEquipName.Text;
-            if (null == itemName || "" == itemName.Trim())
-            {
-                return;
-            }
-
-            EquipItem item = EquipImageCache.Instance.getItem(cboEquipName.Text);
+            CatalogChoice selected=cboEquipName.SelectedItem as CatalogChoice;
+            if (selected == null) { editItem=null; return; }
+            EquipItem item = EquipImageCache.Instance.getItemByCodeType(selected.CodeType);
             if (null != item)
             {
                 if (editItem == null)
@@ -362,9 +366,9 @@ namespace TitanEditor
         {
             if (chkExSerial.Checked == false)
             {
-                DBLite.dbMu.Read("EXEC WZ_GetItemSerial");
+                DBLite.dbMu.Read("CALL WZ_GetItemSerial()");
                 DBLite.dbMu.Fetch();
-                txtSerial.Text = DBLite.dbMu.GetAsString("");
+                txtSerial.Text = DBLite.dbMu.GetAsString("ItemSerial");
                 DBLite.dbMu.Close();
             }
         }
@@ -375,7 +379,8 @@ namespace TitanEditor
             {
                 Items.Serial formSerial = new Items.Serial();
                 formSerial.ShowDialog();
-                txtSerial.Text = formSerial.ItemSerial.ToString();
+                long serial = formSerial.ItemSerial;
+                txtSerial.Text = serial.ToString();
             }
             else
             {

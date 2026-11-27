@@ -1,104 +1,83 @@
-﻿using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
-using System.Drawing;
-using System.Text;
+using System;
 using System.Windows.Forms;
 
 namespace TitanEditor.Character
 {
     public partial class Item : Form
     {
-        public Item()
-        {
-            InitializeComponent();
-        }
-
         public string CharName;
+        private string account;
+        private byte[] original;
+        private string[] initialPanels;
+        private int[] offsets;
 
-        protected byte[] loadInventory(string charName)
+        public Item() { InitializeComponent(); }
+
+        private string[] PanelCodes()
         {
-            if (charName == "")
-            {
-                return null;
-            }
-
-            byte[] inventory = null;
-
-            DBLite.dbMu.Read("select Inventory from character where Name = '" + charName + "'");
-            DBLite.dbMu.Fetch();
-            inventory = DBLite.dbMu.GetAsBinary("Inventory");
-            DBLite.dbMu.Close();
-
-            return inventory;
+            return new string[] { charPanel1.getEquipCodes(), equipPanel1.getEquipCodes(), equipPanel2.getEquipCodes(),
+                equipPanel3.getEquipCodes(), equipPanel4.getEquipCodes() };
         }
 
         private void Item_Load(object sender, EventArgs e)
         {
             Text = CharName + " Inventory";
             charPanel1.Editor = equipEditor1;
-            equipPanel1.setSize(8, 8);
-            equipPanel1.Editor = equipEditor1;
-            equipPanel2.setSize(8, 4);
-            equipPanel2.Editor = equipEditor1;
-
-            equipPanel3.setSize(8, 4);
-            equipPanel3.Editor = equipEditor1;
-            equipPanel4.setSize(8, 4);
-            equipPanel4.Editor = equipEditor1;
-            equipEditor1.LoadData();
-
-            byte[] inventory = loadInventory(CharName);
-            if (inventory != null)
+            EquipPanel[] panels = { equipPanel1, equipPanel2, equipPanel3, equipPanel4 };
+            for (int i = 0; i < panels.Length; i++)
             {
-                charPanel1.clearData();
-                if (!charPanel1.loadItemsByCodes(inventory, 0, CharPanel.EquipNum * EquipItem.ITEM_SIZE))
-                {
-                    MessageBox.Show(string.Format("[{0}] Error loading body equipment", CharName));
-                }
-
-                equipPanel1.clearData();
-                if (!equipPanel1.loadItemsByCodes(inventory, CharPanel.EquipNum * EquipItem.ITEM_SIZE, inventory.Length - CharPanel.EquipNum * EquipItem.ITEM_SIZE - equipPanel2.XNum * equipPanel2.YNum * EquipItem.ITEM_SIZE))
-                {
-                    MessageBox.Show(string.Format("[{0}] Error loading inventory equipment", CharName));
-                }
-
-                equipPanel2.clearData();
-                if (!equipPanel2.loadItemsByCodes(inventory, CharPanel.EquipNum * EquipItem.ITEM_SIZE + equipPanel1.XNum * equipPanel1.YNum * EquipItem.ITEM_SIZE, inventory.Length))
-                {
-                    MessageBox.Show(string.Format("[{0}] Error loading inventory ex1 equipment", CharName));
-                }
-
-                equipPanel3.clearData();
-                if (!equipPanel3.loadItemsByCodes(inventory, CharPanel.EquipNum * EquipItem.ITEM_SIZE + equipPanel1.XNum * equipPanel1.YNum * EquipItem.ITEM_SIZE + equipPanel2.XNum * equipPanel2.YNum * EquipItem.ITEM_SIZE, inventory.Length))
-                {
-                    MessageBox.Show(string.Format("[{0}] Error loading  inventory ex2 equipment", CharName));
-                }
-
-                equipPanel4.clearData();
-                if (!equipPanel4.loadItemsByCodes(inventory, CharPanel.EquipNum * EquipItem.ITEM_SIZE + equipPanel1.XNum * equipPanel1.YNum * EquipItem.ITEM_SIZE + (equipPanel2.XNum * equipPanel2.YNum * EquipItem.ITEM_SIZE + equipPanel3.XNum * equipPanel3.YNum * EquipItem.ITEM_SIZE)*2, inventory.Length))
-                {
-                    MessageBox.Show(string.Format("[{0}] Error loading pshop equipment", CharName));
-                }
+                panels[i].setSize(8, i == 0 ? 8 : 4);
+                panels[i].Editor = equipEditor1;
             }
+            equipEditor1.LoadData();
+            DBLite db = DBLite.dbMu;
+            try
+            {
+                db.Read("SELECT AccountID,Inventory FROM `Character` WHERE Name=?", CharName);
+                if (!db.Fetch()) throw new InvalidOperationException("This character no longer exists.");
+                account = db.GetAsString("AccountID");
+                original = db.GetAsBinary("Inventory");
+            }
+            finally { db.Close(); }
+            if (original == null || (original.Length != 3776 && original.Length != 1728))
+                throw new InvalidOperationException("The inventory does not contain a supported 16-byte slot layout.");
+
+            // 12 equipped slots, 64 pack slots, two visible 32-slot expansions and the player's shop.
+            offsets = original.Length == 3776 ? new int[] { 0,12,76,108,204 } : new int[] { 0,12,-1,-1,76 };
+            charPanel1.clearData();
+            charPanel1.loadItemsByCodes(original, 0, CharPanel.EquipNum * EquipItem.ITEM_SIZE);
+            for (int i = 0; i < panels.Length; i++)
+            {
+                panels[i].clearData();
+                panels[i].Enabled = offsets[i+1] >= 0;
+                if (panels[i].Enabled)
+                    panels[i].loadItemsByCodes(original, offsets[i+1] * EquipItem.ITEM_SIZE, panels[i].XNum * panels[i].YNum * EquipItem.ITEM_SIZE);
+            }
+            initialPanels = PanelCodes();
+        }
+
+        private void SaveInventory()
+        {
+            if (initialPanels == null) throw new InvalidOperationException("Load the inventory before saving.");
+            byte[] result = (byte[])original.Clone();
+            string[] edits = PanelCodes();
+            for (int i = 0; i < edits.Length; i++)
+                if (offsets[i] >= 0) EquipItem.CopyChangedSlots(result, offsets[i], initialPanels[i], edits[i]);
+
+            Extra.EditOffline(account, delegate(DBLite db)
+            {
+                if (db.ExecuteRequired("UPDATE `Character` SET Inventory=? WHERE Name=? AND AccountID=? AND Inventory=?",result,CharName,account,original) != 1)
+                    throw new InvalidOperationException("The inventory has changed. Reopen it before saving.");
+            });
         }
 
         private void button1_Click(object sender, EventArgs e)
         {
-            EquipPanel tmp1 = new EquipPanel();
-            tmp1.setSize(8, 4);
-
-            string sql = string.Format("update character set Inventory=0x{0}{1}{2}{3}{4}{5}{6} where Name='{7}'", charPanel1.getEquipCodes(), equipPanel1.getEquipCodes(), equipPanel2.getEquipCodes(), equipPanel3.getEquipCodes(), tmp1.getEquipCodes(), tmp1.getEquipCodes(), equipPanel4.getEquipCodes(), CharName);
-            DBLite.dbMu.Exec(sql);
-            DBLite.dbMu.Close();
+            SaveInventory();
             MessageBox.Show("Inventory Edited", "Titan Editor", MessageBoxButtons.OK);
             Close();
         }
 
-        private void button2_Click(object sender, EventArgs e)
-        {
-            Close();
-        }
+        private void button2_Click(object sender, EventArgs e) { Close(); }
     }
 }

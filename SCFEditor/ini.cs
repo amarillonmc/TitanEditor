@@ -7,12 +7,11 @@ namespace TitanEditor
 {
     class ini
     {
-        [DllImport("kernel32")]
+        [DllImport("kernel32", CharSet=CharSet.Unicode)]
         private static extern long WritePrivateProfileString(string section, string key, string val, string filePath);
-        [DllImport("kernel32")]
+        [DllImport("kernel32", CharSet=CharSet.Unicode)]
         private static extern int GetPrivateProfileString(string section, string key, string def, StringBuilder retVal, int size, string filePath);
 
-        public static bool MD5 = true;
         public static string ResetField = "resets";
         public static string Mail1;
         public static string Mail2;
@@ -26,7 +25,7 @@ namespace TitanEditor
             try
             {
                 StringBuilder temp = new StringBuilder(2048);
-                GetPrivateProfileString(Section, Key, "", temp, 255, Path);
+                GetPrivateProfileString(Section, Key, DefaultValue, temp, temp.Capacity, Path);
                 if (temp != null)
                     return (temp.ToString());
                 else

@@ -15,6 +15,27 @@ namespace TitanEditor
 
         public const int ITEM_SIZE = 16;
 
+        internal static byte[] EmptySlots(int count)
+        {
+            byte[] bytes = new byte[count * ITEM_SIZE];
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = 0xFF;
+            return bytes;
+        }
+
+        // Preserve slots that were normalized by the renderer and sections absent from the UI.
+        internal static void CopyChangedSlots(byte[] result, int firstSlot, string before, string after)
+        {
+            int charsPerSlot = ITEM_SIZE * 2;
+            if (before.Length != after.Length || before.Length % charsPerSlot != 0)
+                throw new InvalidOperationException("Unexpected inventory panel size.");
+            for (int i = 0; i < after.Length; i += charsPerSlot)
+            {
+                if (String.CompareOrdinal(before, i, after, i, charsPerSlot) == 0) continue;
+                byte[] bytes = Extra.FromHex(after.Substring(i, charsPerSlot));
+                Array.Copy(bytes, 0, result, firstSlot * ITEM_SIZE + i / 2, ITEM_SIZE);
+            }
+        }
+
         int xnum = 1;
         int ynum = 1;
         string name = null; 
@@ -50,19 +71,11 @@ namespace TitanEditor
 
         public Int64 AutoSerialize()
         {
-            try
-            {
-                Int64 tmpSerial = 0;
-                DBLite.dbMu.Read("EXEC WZ_GetItemSerial");
-                DBLite.dbMu.Fetch();
-                tmpSerial = DBLite.dbMu.GetAsInteger64("");
-                DBLite.dbMu.Close();
-                return tmpSerial;
-            }
-            catch (Exception) 
-            { 
-                return 0; 
-            }
+            DBLite.dbMu.Read("CALL WZ_GetItemSerial()");
+            if (!DBLite.dbMu.Fetch()) throw new InvalidOperationException("No item serial was allocated.");
+            long serial = DBLite.dbMu.GetAsInteger64("ItemSerial");
+            DBLite.dbMu.Close();
+            return serial;
         }
 
         public static EquipItem UnknownItem
@@ -426,6 +439,7 @@ namespace TitanEditor
         
         public EquipItem(EquipItem baseItem)
         {
+            baseItem.codes.CopyTo(codes, 0);
             this.xnum = baseItem.xnum;
             this.ynum = baseItem.ynum;
             this.name = baseItem.name;
@@ -438,6 +452,7 @@ namespace TitanEditor
         public EquipItem(int code, string name, int hand, int type, int xnum, int ynum, int profs)
         {
             Code = (byte)code;
+            if ((code & 0x100) != 0) codes[7] |= 0x80;
             Type = (byte)type;
             this.name = name;
             this.hand = hand;
@@ -646,11 +661,6 @@ namespace TitanEditor
             {
                 return null;
             }
-            scodes = scodes.ToUpper();
-            if (scodes.StartsWith("FF"))
-            {
-                return null;
-            }
 
 
             byte[] codes = new byte[ITEM_SIZE];
@@ -661,7 +671,7 @@ namespace TitanEditor
                     codes[i] = Convert.ToByte(scodes.Substring(i * 2, 2), 16);
                 }
             }
-            catch (Exception ex)
+            catch (FormatException)
             {
                 return null;
             }
@@ -675,7 +685,8 @@ namespace TitanEditor
 
         public static EquipItem createItem(byte[] codes, int offset, int len)
         {
-            if (offset < 0 || len <= 0 || (offset + len > codes.Length) || codes[offset] == 0xFF)
+            if (codes == null || offset < 0 || len != ITEM_SIZE || offset > codes.Length - len ||
+                (codes[offset] == 0xFF && (codes[offset+7] & 0x80) != 0 && (codes[offset+9] & 0xF0) == 0xF0))
             {
                 return null;
             }
@@ -697,37 +708,28 @@ namespace TitanEditor
         {
             if (codes.Length  < ITEM_SIZE)
                 return null;
-            return string.Format("{0:X2}{1:X2}", codes[0], codes[9]);
+            return getItemCodeType(codes, 0, ITEM_SIZE);
         }
         public static string getItemCodeType(byte[] codes, int offset, int len)
         {
             if (offset < 0 || len <= 0 || offset + len > codes.Length  || len < ITEM_SIZE)
                 return UNKNOW_ITEM;
-            return string.Format("{0:X2}{1:X2}", codes[offset], codes[offset + 9] >> 4);
+            int index = codes[offset] | ((codes[offset+7] & 0x80) << 1);
+            return getItemCodeType(index,(byte)(codes[offset+9] >> 4));
         }
-        public static string getItemCodeType(byte code, byte type)
+        public static string getItemCodeType(int code, byte type)
         {
-            return string.Format("{0:X2}{1:X2}", code, type);
+            return string.Format("{0:X3}{1:X2}", code, type);
         }
 
-        public static byte getItemCode(string codeType)
+        public static int getItemCode(string codeType)
         {
-            if (codeType == null || codeType == null)
-            {
-                return 0xFF;  //FF
-            }
-
-            return Convert.ToByte(codeType.Substring(0, 2), 16);
+            return Convert.ToInt32(codeType.Substring(0, 3), 16);
         }
 
         public static byte getItemType(string codeType)
         {
-            if (codeType == null || codeType == null)
-            {
-                return 0xF;  //FF
-            }
-
-            return Convert.ToByte(codeType.Substring(2, 2), 16);  //
+            return Convert.ToByte(codeType.Substring(3, 2), 16);
         }
 
         public static string toHex(byte[] codes, int offset, int len)

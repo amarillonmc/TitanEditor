@@ -1,162 +1,109 @@
-﻿using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
-using System.Drawing;
-using System.Text;
+using System;
 using System.Windows.Forms;
 
 namespace TitanEditor.Account
 {
     public partial class VIP : Form
     {
-        public VIP()
-        {
-            InitializeComponent();
-        }
-
-        private bool ReloadAccount = false;
-        private int VIPDays = 0;
+        private const string DaysRemaining = "GREATEST(0, SCFVipDays - COALESCE(DATEDIFF(CURDATE(),out__days),0))";
+        private string loadedAccount;
+        private int loadedDays, loadedMoney, loadedWarehouses;
+        public VIP() { InitializeComponent(); }
 
         private void vipmoneyBtn_KeyPress(object sender, KeyPressEventArgs e)
         {
-            if ((e.KeyChar < '0' || e.KeyChar > '9') || (e.KeyChar == 8))
-                e.Handled = true;
+            e.Handled = !char.IsControl(e.KeyChar) && (e.KeyChar < '0' || e.KeyChar > '9');
         }
 
         private void vipdaysBtn_KeyPress(object sender, KeyPressEventArgs e)
         {
-            if ((e.KeyChar < '0' || e.KeyChar > '9') || (e.KeyChar == 8))
-                e.Handled = true;
+            vipmoneyBtn_KeyPress(sender, e);
         }
 
         private void account_Rld_Click(object sender, EventArgs e)
         {
             comboAccount.Items.Clear();
-            string Values = "";
-
-            if (normalRBtn.Checked == true)
-                Values = "<=";
-            else
-                Values = ">";
-
-            DBLite.dbMe.Read("SELECT memb___id FROM MEMB_INFO WHERE (SCFVIPDays-DateDiff(dd , out__days,getdate())) " + Values + " 0  ORDER BY memb___id");
-            while (DBLite.dbMe.Fetch())
+            var db = DBLite.dbMe;
+            try
             {
-                comboAccount.Items.Add(DBLite.dbMe.GetAsString("memb___id"));
+                db.Read("SELECT memb___id FROM MEMB_INFO WHERE " + DaysRemaining +
+                        (normalRBtn.Checked ? " = 0" : " > 0") + " ORDER BY memb___id");
+                while (db.Fetch()) comboAccount.Items.Add(db.GetAsString("memb___id"));
             }
-            DBLite.dbMe.Close();
-
-            ReloadAccount = true;
+            finally { db.Close(); }
         }
 
-        private void comboAccount_SelectedIndexChanged(object sender, EventArgs e)
-        {
-            SearchData();
-        }
+        private void comboAccount_SelectedIndexChanged(object sender, EventArgs e) { SearchData(); }
 
         private void normalRBtn_CheckedChanged(object sender, EventArgs e)
         {
             comboAccount.Items.Clear();
-            vipmoneyTxt.Text = "0";
-            vipdaysTxt.Text = "0";
-            wareTxt.Text = "0";
-            VIPDays = 0;
-            ReloadAccount = false;
+            comboAccount.Text = "";
+            loadedAccount = null;
+            vipmoneyTxt.Text = vipdaysTxt.Text = wareTxt.Text = "0";
         }
 
-        private void vipRBtn_CheckedChanged(object sender, EventArgs e)
-        {
-            comboAccount.Items.Clear();
-            vipmoneyTxt.Text = "0";
-            vipdaysTxt.Text = "0";
-            wareTxt.Text = "0";
-            VIPDays = 0;
-            ReloadAccount = false;
-        }
+        private void vipRBtn_CheckedChanged(object sender, EventArgs e) { normalRBtn_CheckedChanged(sender, e); }
 
         private void SearchData()
         {
-            VIPDays = 0;
-            vipmoneyTxt.Text = "0";
-            vipdaysTxt.Text = "0";
-            wareTxt.Text = "0";
-            if (comboAccount.Text != "")
+            vipmoneyTxt.Text = vipdaysTxt.Text = wareTxt.Text = "0";
+            loadedAccount = null;
+            if (comboAccount.Text.Length == 0) return;
+
+            var db = DBLite.dbMe;
+            try
             {
-                DBLite.dbMe.Read("SELECT SCFVipDays,SCFVipMoney,SCFWareVipCount FROM MEMB_INFO WHERE memb___id = '" + comboAccount.Text + "'");
-                if (DBLite.dbMe.Fetch())
-                {
-                    vipdaysTxt.Text = DBLite.dbMe.GetAsString("SCFVipDays");
-                    VIPDays = Convert.ToInt32(vipdaysTxt.Text);
-                    vipmoneyTxt.Text = DBLite.dbMe.GetAsString("SCFVipMoney");
-                    wareTxt.Text = DBLite.dbMe.GetAsString("SCFWareVipCount");
-                }
-                DBLite.dbMe.Close();
+                db.Read("SELECT " + DaysRemaining + " AS RemainingDays,SCFVipMoney,SCFWareVipCount " +
+                        "FROM MEMB_INFO WHERE memb___id=?", comboAccount.Text);
+                if (!db.Fetch()) return;
+                loadedAccount = comboAccount.Text;
+                loadedDays = db.GetAsInteger("RemainingDays");
+                loadedMoney = db.GetAsInteger("SCFVipMoney");
+                loadedWarehouses = db.GetAsInteger("SCFWareVipCount");
+                vipdaysTxt.Text = loadedDays.ToString();
+                vipmoneyTxt.Text = loadedMoney.ToString();
+                wareTxt.Text = loadedWarehouses.ToString();
             }
+            finally { db.Close(); }
         }
 
         private void button_Save_Click(object sender, EventArgs e)
         {
-            if(vipmoneyTxt.Text == "")
-            {
-                MessageBox.Show("ERROR: Please add vip money");
-                return;
-            }
-            if (vipdaysTxt.Text == "")
-            {
-                MessageBox.Show("ERROR: Please add vip days");
-                return;
-            }
-            if (wareTxt.Text == "")
-            {
-                MessageBox.Show("ERROR: Please add Ware Count");
-                return;
-            }
-            
-            string Value = " ";
-            if (VIPDays.ToString() != vipdaysTxt.Text && VIPDays == 0)
-                Value = ",out__days=getdate() ";
+            SaveChanges();
+            MessageBox.Show("Account updated.", "Titan Editor");
+        }
 
-            if (Convert.ToInt32(vipdaysTxt.Text) == 0)
-            {
-                Value += ",SCFIsVip = 0 ";
-            }else
-            {
-                Value += ",SCFIsVip = 1 ";
-            }
+        internal void SaveChanges()
+        {
+            int days, money, warehouses;
+            if (loadedAccount == null || loadedAccount != comboAccount.Text || !int.TryParse(vipdaysTxt.Text, out days) || days < 0 ||
+                !int.TryParse(vipmoneyTxt.Text, out money) || money < 0 ||
+                !int.TryParse(wareTxt.Text, out warehouses) || warehouses < 0)
+                throw new ArgumentException("Select an account and enter non-negative numbers.");
 
-            DBLite.dbMe.Exec("UPDATE MEMB_INFO SET SCFWareVipCount = " + wareTxt.Text + ",SCFVipMoney = " + vipmoneyTxt.Text + ",SCFVipDays = " + vipdaysTxt.Text + Value + "WHERE memb___id = '" + comboAccount.Text + "'");
-            DBLite.dbMe.Close();
-
-            if (comboAccount.SelectedItem != null)
+            string account = comboAccount.Text;
+            Extra.EditOffline(account, db =>
             {
-                if (normalRBtn.Checked == true && Convert.ToInt32(vipdaysTxt.Text) != 0)
-                {
-                    comboAccount.Items.Remove(comboAccount.SelectedItem);
-                    vipmoneyTxt.Text = "0";
-                    vipdaysTxt.Text = "0";
-                    wareTxt.Text = "0";
-                    VIPDays = 0;
-                }
-                else if (vipRBtn.Checked == true && Convert.ToInt32(vipdaysTxt.Text) == 0)
-                {
-                    comboAccount.Items.Remove(comboAccount.SelectedItem);
-                    vipmoneyTxt.Text = "0";
-                    vipdaysTxt.Text = "0";
-                    wareTxt.Text = "0";
-                    VIPDays = 0;
-                }
-            }
+                string where = " WHERE memb___id=? AND SCFVipMoney=? AND SCFWareVipCount=? AND " + DaysRemaining + "=?";
+                int matched = days == loadedDays
+                    ? db.ExecuteRequired("UPDATE MEMB_INFO SET SCFWareVipCount=?,SCFVipMoney=?" + where,
+                        warehouses,money,account,loadedMoney,loadedWarehouses,loadedDays)
+                    : db.ExecuteRequired("UPDATE MEMB_INFO SET SCFWareVipCount=?,SCFVipMoney=?,SCFVipDays=?,SCFIsVip=?,out__days=NOW()" + where,
+                        warehouses,money,days,days > 0 ? 1 : 0,account,loadedMoney,loadedWarehouses,loadedDays);
+                if (matched != 1) throw new InvalidOperationException("VIP values changed. Reload the account before saving.");
+            });
 
-            MessageBox.Show("Account Updated", "Titan Editor", MessageBoxButtons.OK);
+            if ((normalRBtn.Checked && days > 0) || (vipRBtn.Checked && days == 0))
+                comboAccount.Items.Remove(account);
+            SearchData();
         }
 
         private void accountFind_Click(object sender, EventArgs e)
         {
-            Find formFind = new Find();
-            formFind.isAccount = true;
-            if (formFind.ShowDialog() == DialogResult.OK)
+            using (var find = new Find { isAccount = true })
             {
+                if (find.ShowDialog() != DialogResult.OK) return;
                 comboAccount.Text = Extra.FindResult.AccountID;
                 SearchData();
             }

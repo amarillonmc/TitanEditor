@@ -78,7 +78,7 @@ namespace TitanEditor
         public bool loadItemsByCodes(byte[] codes, int offset, int len)
         {
             //
-            if (offset < 0 || len < EquipItem.ITEM_SIZE * EquipNum || codes == null)
+            if (codes == null || offset < 0 || len < EquipItem.ITEM_SIZE * EquipNum || offset > codes.Length - len)
             {
                 this.Invalidate();
                 return false;
@@ -127,7 +127,7 @@ namespace TitanEditor
             EquipItem item = unit.Item;
             int x = unit.X, y = unit.Y;
 
-            if (x < 0 && x >= EquipNum && units[x] != null)
+            if (x < 0 || x >= EquipNum || units[x] != null)
                 return false;
             
 

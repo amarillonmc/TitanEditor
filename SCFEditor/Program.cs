@@ -14,6 +14,11 @@ namespace TitanEditor
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object sender, System.Threading.ThreadExceptionEventArgs e)
+            {
+                MessageBox.Show(e.Exception.Message, "Titan Editor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            };
             Application.Run(new Form1());
         }
     }

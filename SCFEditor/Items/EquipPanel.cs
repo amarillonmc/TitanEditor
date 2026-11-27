@@ -114,7 +114,7 @@ namespace TitanEditor
         public bool loadItemsByCodes(byte[] codes, int offset, int len)
         {
             //
-            if (offset < 0 || len < xnum * ynum * EquipItem.ITEM_SIZE || codes == null)
+            if (codes == null || offset < 0 || len < xnum * ynum * EquipItem.ITEM_SIZE || offset > codes.Length - len)
             {
                 this.Invalidate();
                 return false;
@@ -128,6 +128,8 @@ namespace TitanEditor
 
                     if ((item = EquipItem.createItem(codes, offset + (j * xnum + i) * EquipItem.ITEM_SIZE, EquipItem.ITEM_SIZE)) != null)
                     {
+                        if (item.Width < 1 || item.Height < 1 || i+item.Width > xnum || j+item.Height > ynum)
+                            item = new EquipItem(EquipItem.UnknownItem, item.getCodes());
                         units[i, j] = new DrawingUnit(item, i, j);
                         putItem(units[i, j], false);
                     }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -23,115 +23,65 @@ namespace TitanEditor
 
         private void addReward_Click(object sender, EventArgs e)
         {
-            if (comboAccount.Text == "")
+            string result = SaveReward();
+            MessageBox.Show(result, "Titan Editor");
+        }
+
+        internal string SaveReward()
+        {
+            string account = comboAccount.Text, name = comboChar.Text;
+            if (account.Length == 0 || name.Length == 0)
+                throw new ArgumentException("Select an account and its character.");
+            int zen, vip;
+            short days = 0;
+            if (!int.TryParse(Zen.Text, out zen) || zen < 0 || !int.TryParse(VIPMoney.Text, out vip) || vip < 0 ||
+                (itemcheckBox.Checked && (!short.TryParse(Days.Text, out days) || days < 0)))
+                throw new ArgumentException("Enter non-negative amounts and item duration.");
+
+            EquipItem item = itemcheckBox.Checked ? equipEditor1.EditItem : null;
+            if (itemcheckBox.Checked && item == null) throw new ArgumentException("Select an item first.");
+            int itemId = -1, excellent = 0;
+            if (item != null)
             {
-                MessageBox.Show(string.Format("[Error] Write a Account Name First"));
-                return;
+                equipEditor1.updateData(item);
+                byte option = item.getCodes()[7];
+                itemId = item.Type * 512 + EquipItem.getItemCode(item.CodeType);
+                excellent = option & 0x3F;
             }
 
-            if (comboChar.Text == "")
+            string memo = "     " + (item == null ? "" : string.Format(ini.Mail1, item.Name)) +
+                (zen == 0 ? "" : string.Format(ini.Mail2, zen)) + (vip == 0 ? "" : string.Format(ini.Mail3, vip)) + ini.Mail4;
+            byte[] body = Encoding.Default.GetBytes(memo);
+            if (body.Length > 1000) throw new ArgumentException("Reward mail exceeds 1000 bytes.");
+            string result = "Reward added.";
+            DBLite.dbMu.ExecuteTransaction(db =>
             {
-                MessageBox.Show(string.Format("[Error] Write a Character Name First"));
-                return;
-            }
-            
-            if (equipEditor1.EditItem == null && itemcheckBox.Checked == true)
-            {
-                MessageBox.Show(string.Format("[Error] Add an Item First"));
-                return;
-            }
-
-            int ItemID = -1;
-            if (equipEditor1.EditItem != null && itemcheckBox.Checked == true)
-            {
-                ItemID = (equipEditor1.EditItem.Type * 512 + equipEditor1.EditItem.Code);
-                equipEditor1.updateData(equipEditor1.EditItem);
-
-                int ExcCnt = 0;
-                if (equipEditor1.EditItem.ZY1 == true)
-                    ExcCnt += 1;
-                if (equipEditor1.EditItem.ZY2 == true)
-                    ExcCnt += 0x02;
-                if (equipEditor1.EditItem.ZY3 == true)
-                    ExcCnt += 0x04;
-                if (equipEditor1.EditItem.ZY4 == true)
-                    ExcCnt += 0x08;
-                if (equipEditor1.EditItem.ZY5 == true)
-                    ExcCnt += 0x10;
-                if (equipEditor1.EditItem.ZY6 == true)
-                    ExcCnt += 0x20;
-                bool result = DBLite.dbMu.Exec("INSERT INTO Titan_Rewards (AccountID,Name,Zen,VIPMoney,Num,Lvl,Opt,Luck,Skill,Dur,Excellent,Ancient,JOH,Sock1,Sock2,Sock3,Sock4,Sock5,Days) VALUES ('" +
-                    comboAccount.Text +
-                    "', '" + comboChar.Text +
-                    "', " + Zen.Text +
-                    ", " + VIPMoney.Text +
-                    ", " + ItemID +
-                    ", " + equipEditor1.EditItem.Level +
-                    ", " + equipEditor1.EditItem.Ext +
-                    ", " + Convert.ToInt32(equipEditor1.EditItem.XY) +
-                    ", " + Convert.ToInt32(equipEditor1.EditItem.JN) +
-                    ", " + equipEditor1.EditItem.Durability +
-                    ", " + ExcCnt +
-                    ", " + equipEditor1.EditItem.Set +
-                    ", " + equipEditor1.EditItem.Harmony +
-                    ", " + equipEditor1.EditItem.Socket1 +
-                    ", " + equipEditor1.EditItem.Socket2 +
-                    ", " + equipEditor1.EditItem.Socket3 +
-                    ", " + equipEditor1.EditItem.Socket4 +
-                    ", " + equipEditor1.EditItem.Socket5 +
-                    ", " + Days.Text + ")");
-                DBLite.dbMu.Close();
-
-                if (result == true)
-                    MessageBox.Show(string.Format("[Success] Reward Added"));
-                else
-                    MessageBox.Show(string.Format("[Error] Cant add reward!!"));
-            }
-            else
-            {
-                bool result = DBLite.dbMu.Exec("INSERT INTO Titan_Rewards (AccountID,Name,Zen,VIPMoney,Num,Lvl,Opt,Luck,Skill,Dur,Excellent,Ancient,JOH,Sock1,Sock2,Sock3,Sock4,Sock5,Days) VALUES ('" +
-                    comboAccount.Text +
-                    "', '" + comboChar.Text +
-                    "', " + Zen.Text +
-                    ", " + VIPMoney.Text +
-                    ", " + ItemID +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 +
-                    ", " + 0 + ")");
-                DBLite.dbMu.Close();
-
-                if (result == true)
-                    MessageBox.Show(string.Format("[Success] Reward Added"));
-                else
-                    MessageBox.Show(string.Format("[Error] Cant add reward!!"));
-            }
-
-            string eMail = "";
-
-            if (itemcheckBox.Checked == true)
-                eMail += string.Format(ini.Mail1, equipEditor1.EditItem.Name);
-
-            if(Convert.ToInt32(Zen.Text) > 0)
-                eMail += string.Format(ini.Mail2, Zen.Text);
-
-            if (Convert.ToInt32(VIPMoney.Text) > 0)
-                eMail += string.Format(ini.Mail3, VIPMoney.Text);
-
-            eMail += ini.Mail4;
-
-            DBLite.dbMu.Exec("exec TT_WriteMemoMail '" + ini.MailSender + "','" + comboChar.Text + "','" + ini.MailSubject + "','     " + eMail + "',143,27");
-            DBLite.dbMu.Close();
+                db.Read("SELECT cLevel FROM `Character` WHERE AccountID=? AND Name=? FOR UPDATE", account, name);
+                if (!db.Fetch()) throw new InvalidOperationException("Character does not belong to this account.");
+                int level = db.GetAsInteger("cLevel");
+                db.Close();
+                db.ExecuteRequired("INSERT INTO Titan_Rewards (AccountID,Name,Zen,VIPMoney,Num,Lvl,Opt,Luck,Skill,Dur,Excellent," +
+                    "Ancient,JOH,Sock1,Sock2,Sock3,Sock4,Sock5,Days) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    account, name, zen, vip, itemId, item == null ? 0 : item.Level, item == null ? 0 : item.Ext,
+                    item != null && item.XY ? 1 : 0, item != null && item.JN ? 1 : 0,
+                    item == null ? 0 : item.Durability, excellent, item == null ? 0 : item.Set, item == null ? 0 : item.Harmony,
+                    item == null ? 0 : item.Socket1, item == null ? 0 : item.Socket2, item == null ? 0 : item.Socket3,
+                    item == null ? 0 : item.Socket4, item == null ? 0 : item.Socket5, (int)days);
+                // Preserve TT_WriteMemoMail's level, mailbox and 50-letter limits.
+                db.Read("SELECT GUID,MemoCount,MemoTotal FROM T_FriendMain WHERE Name=? FOR UPDATE", name);
+                if (!db.Fetch() || level < 6 || db.GetAsInteger("MemoTotal") >= 50)
+                {
+                    db.Close();
+                    result = "Reward added. The character cannot receive reward mail yet or its mailbox is full.";
+                    return;
+                }
+                int guid = db.GetAsInteger("GUID"), next = db.GetAsInteger("MemoCount") + 1;
+                db.Close();
+                db.ExecuteRequired("UPDATE T_FriendMain SET MemoCount=?, MemoTotal=COALESCE(MemoTotal,0)+1 WHERE GUID=?", next, guid);
+                db.ExecuteRequired("INSERT INTO T_FriendMail (MemoIndex,GUID,FriendName,wDate,Subject,Memo,bRead,Dir,Act) " +
+                    "VALUES (?,?,?,NOW(),?,?,0,143,27)", next, guid, ini.MailSender, ini.MailSubject, body);
+            });
+            return result;
         }
 
         public void Account_Reload()
@@ -154,7 +104,7 @@ namespace TitanEditor
             comboChar.Items.Clear();
             if (comboAccount.SelectedItem != null)
             {
-                DBLite.dbMu.Read("SELECT Name FROM Character WHERE AccountID = '" + comboAccount.Text + "' ORDER BY Name");
+                DBLite.dbMu.Read("SELECT Name FROM `Character` WHERE AccountID=? ORDER BY Name", comboAccount.Text);
                 while (DBLite.dbMu.Fetch())
                 {
                     comboChar.Items.Add(DBLite.dbMu.GetAsString("Name"));

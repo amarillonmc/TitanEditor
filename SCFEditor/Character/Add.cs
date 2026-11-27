@@ -24,6 +24,14 @@ namespace TitanEditor.Character
 
         private void button1_Click(object sender, EventArgs e)
         {
+            CreateCharacter();
+            MessageBox.Show("Character Added", "Titan Editor", MessageBoxButtons.OK);
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        internal void CreateCharacter()
+        {
             int clase = 0;
 
             if (radioButton1.Checked == true)
@@ -41,12 +49,18 @@ namespace TitanEditor.Character
             else if (radioButton7.Checked == true)
                 clase = 96;
 
-            DBLite.dbMu.Exec("EXEC WZ_CreateCharacter '" + name + "','" + textBox1.Text + "'," + clase);
+            string character = textBox1.Text;
+            if (character.Length == 0 || Encoding.Default.GetByteCount(character) > 10 ||
+                Encoding.Default.GetString(Encoding.Default.GetBytes(character)) != character ||
+                character.IndexOfAny(new char[] { ' ', '\'', '%', '\0' }) >= 0)
+                throw new ArgumentException("Use a character name accepted by the game, up to 10 bytes, without spaces, quotes or percent signs.");
+            DBLite.dbMu.Read("CALL WZ_CreateCharacter(?,?,?)", name, character, clase);
+            if (!DBLite.dbMu.Fetch()) throw new InvalidOperationException("Character creation returned no result.");
+            int result = DBLite.dbMu.GetAsInteger("Result");
             DBLite.dbMu.Close();
-
-            MessageBox.Show("Character Added", "Titan Editor", MessageBoxButtons.OK);
-            DialogResult = DialogResult.OK;
-            Close();
+            if (result != 1)
+                throw new InvalidOperationException(result == 3 ? "All five character slots are occupied." :
+                    result == 0 ? "This character name is already in use." : "The account or class does not exist.");
         }
     }
 }

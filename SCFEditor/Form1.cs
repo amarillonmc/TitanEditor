@@ -4,27 +4,19 @@ using System.ComponentModel;
 using System.Data;
 using System.Drawing;
 using System.Text;
-using System.Threading;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace TitanEditor
 {
     public partial class Form1 : Form
     {
-        Splash splash = new Splash();
 
         private bool ReloadAccount = true;
 
         public Form1()
         {
             InitializeComponent();
-
-        }
-
-        public void ShowSplash()
-        {
-            splash.TopMost = true;
-            splash.ShowDialog();
         }
 
         public void Account_Reload()
@@ -47,7 +39,7 @@ namespace TitanEditor
             comboChar.Items.Clear();
             if (comboAccount.SelectedItem != null)
             {
-                DBLite.dbMu.Read("SELECT Name FROM Character WHERE AccountID = '" + comboAccount.Text + "' ORDER BY Name");
+                DBLite.dbMu.Read("SELECT Name FROM `Character` WHERE AccountID=? ORDER BY Name", comboAccount.Text);
                 while (DBLite.dbMu.Fetch())
                 {
                     comboChar.Items.Add(DBLite.dbMu.GetAsString("Name"));
@@ -58,22 +50,21 @@ namespace TitanEditor
 
         private void Form1_Load(object sender, EventArgs e)
         {
-            Thread th = new Thread(ShowSplash);
-            th.Start();
-            Thread.Sleep(500);
-
-            string Path=Application.StartupPath + @"\Config.ini";
-
-            string ODBC = ini.ReadString("Connection", "ODBC", "MuOnline", Path);
-            string ODBCME = ini.ReadString("Connection", "ODBC_Me", "MeMuOnline", Path);
-            string User = ini.ReadString("Connection", "User", "sa", Path);
-            string Pass = ini.ReadString("Connection", "Password", "654321", Path);
-            ini.MD5 = Convert.ToBoolean(ini.ReadInt("Common", "UseMD5", "1", Path));
-            ini.ResetField = ini.ReadString("Common", "ResetField", "resets", Path);
-            ReloadAccount = Convert.ToBoolean(ini.ReadInt("Common","ReloadAccounts","1",Path));
-
-            bool UseODBC = Convert.ToBoolean(ini.ReadInt("Connection", "UseODBC", "1", Path));
-            string SqlServer = ini.ReadString("Connection", "SQLServer", @"ADMIN-PC\SQLEXPRESS", Path);
+            string Path = System.IO.Path.Combine(Application.StartupPath, "Config.ini");
+            string driver = ini.ReadString("MySQL", "Driver", "MySQL ODBC 8.0 Unicode Driver", Path);
+            string host = ini.ReadString("MySQL", "Host", "127.0.0.1", Path);
+            int port = ini.ReadInt("MySQL", "Port", "33307", Path);
+            string database = ini.ReadString("MySQL", "Database", "tt_s6", Path);
+            string user = ini.ReadString("MySQL", "User", "tt_link", Path);
+            string password = Environment.GetEnvironmentVariable("TT_MYSQL_PASSWORD");
+            ini.ResetField = ini.ReadString("Common", "ResetField", "Resets", Path);
+            if (!Regex.IsMatch(ini.ResetField, @"\A[A-Za-z_][A-Za-z0-9_]*\z"))
+            {
+                MessageBox.Show("Invalid ResetField setting in Config.ini.", "Titan Editor");
+                Close();
+                return;
+            }
+            ReloadAccount = ini.ReadInt("Common", "ReloadAccounts", "1", Path) != 0;
 
             ini.MailSender = ini.ReadString("MuMail", "Sender", "", Path);
             ini.MailSubject = ini.ReadString("MuMail", "Subject", "", Path);
@@ -82,50 +73,22 @@ namespace TitanEditor
             ini.Mail3 = ini.ReadString("MuMail", "Mail3", "", Path);
             ini.Mail4 = ini.ReadString("MuMail", "Mail4", "", Path);
 
-            if(UseODBC)
+            DBLite.dbMu = new DBLite();
+            DBLite.dbMe = DBLite.dbMu;
+            if (!DBLite.dbMu.ConnectMySql(driver, host, port, database, user, password))
             {
-                DBLite.dbMe = new DBLite(1);
-                DBLite.dbMu = new DBLite(1);
-                if (DBLite.dbMe.Connect(ODBCME, User, Pass) == false)
-                {
-                    th.Abort();
-                    MessageBox.Show("Error on connection(1)!");
-                    Application.Exit();
-                }
-                if (DBLite.dbMu.Connect(ODBC, User, Pass) == false)
-                {
-                    th.Abort();
-                    MessageBox.Show("Error on connection(2)!");
-                    Application.Exit();
-                }
-            }else
-            {
-                DBLite.dbMe = new DBLite(3);
-                DBLite.dbMu = new DBLite(3);
-                if(DBLite.dbMe.Connect(SqlServer,ODBCME,User,Pass) == false)
-                {
-                    th.Abort();
-                    MessageBox.Show("Error on connection(1)!");
-                    Application.Exit();
-                }
-                if(DBLite.dbMu.Connect(SqlServer,ODBC,User,Pass) == false)
-                {
-                    th.Abort();
-                    MessageBox.Show("Error on connection(2)!");
-                    Application.Exit();
-                }
+                MessageBox.Show("Could not connect to MySQL: " + DBLite.dbMu.ExError, "Titan Editor");
+                Close();
+                return;
             }
-
-            DBLite.mdb = new DBLite(Application.StartupPath + @"\TitanEditor.mdb","");
-            if (DBLite.mdb.Connect() == false)
+            DBLite.mdb = new DBLite(System.IO.Path.Combine(Application.StartupPath, "TitanEditor.mdb"), "");
+            if (!DBLite.mdb.Connect())
             {
-                th.Abort();
-                MessageBox.Show("Error on connection(3)!");
-                Application.Exit();
+                MessageBox.Show("Could not open TitanEditor.mdb: " + DBLite.mdb.ExError, "Titan Editor");
+                Close();
+                return;
             }
-            if(ReloadAccount)
-                Account_Reload();
-            th.Abort();
+            if (ReloadAccount) Account_Reload();
             this.Focus();
         }
 
@@ -142,17 +105,7 @@ namespace TitanEditor
                 {
                     if (MessageBox.Show("Do you want to remove the account " + comboAccount.Text + "?", "Titan Editor", MessageBoxButtons.YesNo) == DialogResult.Yes)
                     {
-                        DBLite.dbMe.Exec("DELETE FROM MEMB_INFO WHERE memb___id = '" + comboAccount.Text + "'");
-                        DBLite.dbMe.Close();
-                        DBLite.dbMu.Exec("DELETE FROM Character WHERE AccountID = '" + comboAccount.Text + "'");
-                        DBLite.dbMu.Close();
-                        DBLite.dbMu.Exec("DELETE FROM AccountCharacter WHERE Id = '" + comboAccount.Text + "'");
-                        DBLite.dbMu.Close();
-                        DBLite.dbMu.Exec("DELETE FROM warehouse WHERE AccountID = '" + comboAccount.Text + "'");
-                        DBLite.dbMu.Close();
-                        DBLite.dbMu.Exec("DELETE FROM ExtendedWarehouse WHERE AccountID = '" + comboAccount.Text + "'");
-                        DBLite.dbMu.Close();
-
+                        Extra.DeleteAccount(comboAccount.Text);
                         comboAccount.Items.Remove(comboAccount.SelectedItem);
                         comboAccount.Text = "";
                     }
@@ -173,16 +126,7 @@ namespace TitanEditor
                 {
                     if (MessageBox.Show("Do you want to remove the character " + comboChar.Text + "?", "Titan Editor", MessageBoxButtons.YesNo) == DialogResult.Yes)
                     {
-                        DBLite.dbMu.Exec("DELETE FROM Character WHERE Name = '" + comboChar.Text + "'");
-                        DBLite.dbMu.Close();
-                        for (int i = 1; i <= 5; i++)
-                        {
-                            DBLite.dbMu.Exec("UPDATE AccountCharacter SET GameID" + i + "=NULL WHERE GameID" + i + " = '" + comboChar.Text + "'");
-                            DBLite.dbMu.Close();
-                        }
-                        DBLite.dbMu.Exec("UPDATE AccountCharacter SET GameIDC=NULL WHERE GameIDC = '" + comboChar.Text + "'");
-                        DBLite.dbMu.Close();
-
+                        Extra.DeleteCharacter(comboAccount.Text, comboChar.Text);
                         comboChar.Items.Remove(comboChar.SelectedItem);
                         comboChar.Text = "";
                     }
@@ -234,7 +178,7 @@ namespace TitanEditor
                 comboChar.Text = "";
                 comboChar.Items.Clear();
                 if (ReloadAccount)
-                    comboAccount.Text = Extra.FindResult.AccountID;
+                    comboAccount.SelectedItem = Extra.FindResult.AccountID;
                 else
                 {
                     bool found = false;
@@ -248,8 +192,9 @@ namespace TitanEditor
                     }
                     if(!found)
                         comboAccount.Items.Add(Extra.FindResult.AccountID);
-                    comboAccount.Text = Extra.FindResult.AccountID;
+                    comboAccount.SelectedItem = Extra.FindResult.AccountID;
                 }
+                Character_Reload();
             }
         }
 
@@ -259,8 +204,11 @@ namespace TitanEditor
             formFind.isAccount = false;
             if (formFind.ShowDialog() == DialogResult.OK)
             {
-                comboAccount.Text = Extra.FindResult.AccountID;
-                comboChar.Text = Extra.FindResult.Character;
+                if (!comboAccount.Items.Contains(Extra.FindResult.AccountID))
+                    comboAccount.Items.Add(Extra.FindResult.AccountID);
+                comboAccount.SelectedItem = Extra.FindResult.AccountID;
+                Character_Reload();
+                comboChar.SelectedItem = Extra.FindResult.Character;
             }
         }
 

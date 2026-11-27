@@ -1,563 +1,301 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+using System;
 using System.Data;
-using System.Data.OleDb;
 using System.Data.Odbc;
-using System.Data.Sql;
-using System.Data.SqlClient;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace TitanEditor
 {
     public class DBLite
     {
-        public OdbcConnection OdbcCon;
-        private OdbcDataReader Odbcdr;
-
-        public  SqlConnection SqlCon;
-        private SqlDataReader Sqldr;
-
-        //public OleDbConnection OleDbCon;
-        //private OleDbDataReader OleDbdr;
-        public Exception ExError;
-        private byte ConType;
-        private string Path;
-        private string Password;
-        private string ConFormat;
-
-
         public static DBLite dbMu;
         public static DBLite dbMe;
         public static DBLite mdb;
 
-        public DBLite(byte ConnectionType)
-        {
-            if (ConnectionType == 1)
-            {
-                OdbcCon = new OdbcConnection();
-                ConType = 1;
-            }
-            else if (ConnectionType == 3)
-            {
-                SqlCon = new SqlConnection();
-                ConType = 3;
-            }
-        }
+        public const int PasswordIterations = 600000;
+        public Exception ExError { get; private set; }
+
+        private readonly string catalogPath;
+        private readonly string catalogPassword;
+        private readonly OdbcConnection connection = new OdbcConnection();
+        private OdbcTransaction transaction;
+        private OdbcCommand readCommand;
+        private OdbcDataReader reader;
+
+        public DBLite() { }
 
         public DBLite(string path, string password)
         {
-            Path = path;
-            OdbcCon = new OdbcConnection();
-            Password = password;
-            ConType = 2;
+            catalogPath = path;
+            catalogPassword = password;
         }
 
         public bool Connect()
         {
-            try
-            {
-                ExError = new Exception();
-                if (Password == "")
-                {
-                    ConFormat = @"Driver={Microsoft Access Driver (*.mdb)};DBQ=" + Path + ";";
-                }
-                else
-                {
-                    ConFormat = String.Format(@"Provider=MSDASQL;Driver={Microsoft Access Driver (*.mdb)};Dbq={0};Jet OLEDB:Database Password={1}", Path, Password);
-                }
-                OdbcCon.ConnectionString = ConFormat;
-                OdbcCon.Open();
-                OdbcCon.Close();
-            }
-            catch (Exception x)
-            {
-                ExError = x;
-                return false;
-            }
-            finally
-            {
-                if (OdbcCon.State != ConnectionState.Closed)
-                    OdbcCon.Close();
-            }
-            return true;
+            OdbcConnectionStringBuilder options = new OdbcConnectionStringBuilder();
+            options.Driver = "Microsoft Access Driver (*.mdb)";
+            options["DBQ"] = catalogPath;
+            options["ReadOnly"] = "1";
+            if (!String.IsNullOrEmpty(catalogPassword))
+                options["PWD"] = catalogPassword;
+            return TestConnection(options);
         }
 
-        public bool Connect(string Server, string DataBase, string User, string Password)
+        public bool ConnectMySql(string driver, string host, int port, string database, string user, string password)
+        {
+            if (port < 1 || port > 65535)
+                throw new ArgumentOutOfRangeException("port");
+            OdbcConnectionStringBuilder options = new OdbcConnectionStringBuilder();
+            options.Driver = driver;
+            options["SERVER"] = host;
+            options["PORT"] = port;
+            options["DATABASE"] = database;
+            options["UID"] = user;
+            options["PWD"] = password;
+            options["CHARSET"] = "utf8mb4";
+            options["FOUND_ROWS"] = "1";
+            return TestConnection(options);
+        }
+
+        private bool TestConnection(OdbcConnectionStringBuilder options)
         {
             try
             {
-                ExError = new Exception();
-                string ConFormat = "Data Source=" + Server + ";Initial Catalog=" + DataBase + ";User Id=" + User + ";Password=" + Password + ";";
-                SqlCon.ConnectionString = ConFormat;
-                SqlCon.Open();
-                SqlCon.Close();
+                Close();
+                connection.ConnectionString = options.ConnectionString;
+                connection.Open();
+                ExError = null;
                 return true;
             }
-            catch (Exception x)
+            catch (OdbcException error)
             {
-                ExError = x;
+                ExError = error;
                 return false;
             }
             finally
             {
-                if (SqlCon.State != ConnectionState.Closed)
-                    SqlCon.Close();
+                connection.Close();
             }
         }
 
-        public bool Connect(string DNS, string Login, string Password) //If is MySql DNS = DataBase
+        private void Open()
         {
-            try
-            {
-                ExError = new Exception();
-                string ConFormat = "DSN=" + DNS + ";UID=" + Login + ";PWD=" + Password + ";";
-                OdbcCon.ConnectionString = ConFormat;
-                OdbcCon.Open();
-                OdbcCon.Close();
-                return true;
-            }
-            catch (Exception x)
-            {
-                ExError = x;
-                return false;
-            }
-            finally
-            {
-                if (OdbcCon.State != ConnectionState.Closed)
-                    OdbcCon.Close();
-            }
+            if (connection.State == ConnectionState.Closed)
+                connection.Open();
         }
 
         public void Close()
         {
-            switch (ConType)
+            try
             {
-                case 1:
-                    {
-                        if (OdbcCon.State != ConnectionState.Closed)
-                            OdbcCon.Close();
-                        if(Odbcdr != null)
-                            if (!Odbcdr.IsClosed)
-                                Odbcdr.Close();
-                    } break;
-                case 2:
-                    {
-                        if (OdbcCon.State != ConnectionState.Closed)
-                            OdbcCon.Close();
-
-                        if (OdbcCon != null)
-                            if (!Odbcdr.IsClosed)
-                                Odbcdr.Close();
-                    } break;
-                case 3:
-                    {
-                        if (SqlCon.State != ConnectionState.Closed)
-                            SqlCon.Close();
-
-                        if (Sqldr != null)
-                            if (!Sqldr.IsClosed)
-                                Sqldr.Close();
-                    } break;
+                if (reader != null)
+                    reader.Dispose();
+            }
+            finally
+            {
+                reader = null;
+                if (readCommand != null)
+                {
+                    readCommand.Dispose();
+                    readCommand = null;
+                }
+                if (transaction == null)
+                    connection.Close();
             }
         }
 
-        public bool Exec(string Query)
+        private OdbcCommand CreateCommand(string sql, object[] values)
         {
+            OdbcCommand command = connection.CreateCommand();
             try
             {
-                ExError = new Exception();
-                switch (ConType)
+                command.CommandText = sql;
+                command.Transaction = transaction;
+                foreach (object value in values)
                 {
-                    case 1:
-                        {
-                            OdbcCon.Open();
-                            OdbcCommand cmd = new OdbcCommand(Query, OdbcCon);
-                            cmd.ExecuteNonQuery();
-                        } break;
-                    case 2:
-                        {
-                            OdbcCon.Open();
-                            OdbcCommand cmd = new OdbcCommand(Query, OdbcCon);
-                            cmd.ExecuteNonQuery();
-                        } break;
-                    case 3:
-                        {
-                            SqlCon.Open();
-                            SqlCommand cmd = new SqlCommand(Query, SqlCon);
-                            cmd.ExecuteNonQuery();
-                        } break;
+                    OdbcParameter parameter = new OdbcParameter();
+                    if (value is byte[])
+                    {
+                        byte[] bytes = (byte[])value;
+                        parameter.OdbcType = OdbcType.VarBinary;
+                        parameter.Size = Math.Max(bytes.Length, 1);
+                    }
+                    else if (value is string)
+                    {
+                        parameter.OdbcType = OdbcType.NVarChar;
+                        parameter.Size = Math.Max(((string)value).Length, 1);
+                    }
+                    parameter.Value = value ?? DBNull.Value;
+                    command.Parameters.Add(parameter);
                 }
-                return true;
+                return command;
             }
-            catch (Exception x)
+            catch
             {
-                ExError = x;
-                return false;
+                command.Dispose();
+                throw;
             }
         }
 
-        public bool Read(string Query)
+        public bool Read(string sql, params object[] values)
         {
+            Close();
             try
             {
-                ExError = new Exception();
-                switch (ConType)
-                {
-                    case 1:
-                        {
-                            Odbcdr = default(OdbcDataReader);
-                            OdbcCommand GetData = default(OdbcCommand);
-                            GetData = new OdbcCommand(Query, OdbcCon);
-
-                            OdbcCon.Open();
-                            Odbcdr = GetData.ExecuteReader();
-                        } break;
-                    case 2:
-                        {
-                            Odbcdr = default(OdbcDataReader);
-                            OdbcCommand GetData = default(OdbcCommand);
-                            GetData = new OdbcCommand(Query, OdbcCon);
-
-                            OdbcCon.Open();
-                            Odbcdr = GetData.ExecuteReader();
-                        } break;
-                    case 3:
-                        {
-                            Sqldr = default(SqlDataReader);
-                            SqlCommand GetData = default(SqlCommand);
-                            GetData = new SqlCommand(Query, SqlCon);
-
-                            SqlCon.Open();
-                            Sqldr = GetData.ExecuteReader();
-                        } break;
-                }
+                Open();
+                readCommand = CreateCommand(sql, values);
+                reader = readCommand.ExecuteReader();
                 return true;
             }
-            catch (Exception x)
+            catch
             {
-                ExError = x;
-                return false;
+                Close();
+                throw;
             }
         }
 
         public bool Fetch()
         {
+            return reader.Read();
+        }
+
+        public int ExecuteRequired(string sql, params object[] values)
+        {
+            Close();
             try
             {
-                ExError = new Exception();
-                switch (ConType)
-                {
-                    case 1:
-                        {
-                            if (Odbcdr != null)
-                            {
-                                return Odbcdr.Read();
-                            }
-                        } break;
-                    case 2:
-                        {
-                            if (Odbcdr != null)
-                            {
-                                return Odbcdr.Read();
-                            }
-                        } break;
-                    case 3:
-                        {
-                            if (Sqldr != null)
-                            {
-                                return Sqldr.Read();
-                            }
-                        } break;
-                }
-                return false;
+                Open();
+                using (OdbcCommand command = CreateCommand(sql, values))
+                    return command.ExecuteNonQuery();
             }
-            catch (Exception x)
+            finally
             {
-                ExError = x;
-                return false;
+                Close();
             }
         }
 
-
-        public string GetAsString(string Row)
+        public bool Exec(string sql, params object[] values)
         {
+            ExecuteRequired(sql, values);
+            return true;
+        }
+
+        public void ExecuteTransaction(Action<DBLite> work)
+        {
+            if (transaction != null)
+                throw new InvalidOperationException("A database transaction is already open.");
+            Close();
             try
             {
-                ExError = new Exception();
-                switch (ConType)
-                {
-                    case 1:
-                        {
-                            if (!Odbcdr.IsClosed)
-                            {
-                                for (int i = 0; i < Odbcdr.FieldCount; i++)
-                                {
-                                    if (Odbcdr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return Odbcdr[i].ToString();
-                                    }
-                                }
-                            }
-                        } break;
-                    case 2:
-                        {
-                            if (!Odbcdr.IsClosed)
-                            {
-                                for (int i = 0; i < Odbcdr.FieldCount; i++)
-                                {
-                                    if (Odbcdr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return Odbcdr[i].ToString();
-                                    }
-                                }
-                            }
-                        } break;
-                    case 3:
-                        {
-                            if (!Sqldr.IsClosed)
-                            {
-                                for (int i = 0; i < Sqldr.FieldCount; i++)
-                                {
-                                    if (Sqldr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return Sqldr[i].ToString();
-                                    }
-                                }
-                            }
-                        } break;
-                }
-                return null;
+                Open();
+                transaction = connection.BeginTransaction();
+                work(this);
+                Close();
+                transaction.Commit();
             }
-            catch (Exception x)
+            catch
             {
-                ExError = x;
-                return null;
+                try
+                {
+                    Close();
+                }
+                finally
+                {
+                    if (transaction != null)
+                        transaction.Rollback();
+                }
+                throw;
+            }
+            finally
+            {
+                if (transaction != null)
+                {
+                    transaction.Dispose();
+                    transaction = null;
+                }
+                Close();
             }
         }
 
-
-        public int GetAsInteger(string Row)
+        private object Value(string column)
         {
+            return String.IsNullOrEmpty(column) ? reader.GetValue(0) : reader[column];
+        }
+
+        public string GetAsString(string column)
+        {
+            return Convert.ToString(Value(column), CultureInfo.CurrentCulture);
+        }
+
+        public int GetAsInteger(string column)
+        {
+            object value = Value(column);
+            return value == DBNull.Value ? 0 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+        }
+
+        public long GetAsInteger64(string column)
+        {
+            object value = Value(column);
+            return value == DBNull.Value ? 0 : Convert.ToInt64(value, CultureInfo.InvariantCulture);
+        }
+
+        public float GetAsFloat(string column)
+        {
+            object value = Value(column);
+            return value == DBNull.Value ? 0 : Convert.ToSingle(value, CultureInfo.InvariantCulture);
+        }
+
+        public byte[] GetAsBinary(string column)
+        {
+            object value = Value(column);
+            return value == DBNull.Value ? null : (byte[])value;
+        }
+
+        public static byte[] CreatePasswordHash(string password, out byte[] salt)
+        {
+            if (String.IsNullOrEmpty(password) || password.Length > 10)
+                throw new ArgumentException("The game password must contain 1 to 10 printable ASCII characters.");
+            foreach (char character in password)
+                if (character < '!' || character > '~')
+                    throw new ArgumentException("The game password accepts printable ASCII without spaces.");
+
+            salt = new byte[16];
+            using (RandomNumberGenerator random = RandomNumberGenerator.Create())
+                random.GetBytes(salt);
+            byte[] input = Encoding.ASCII.GetBytes(password);
             try
             {
-                ExError = new Exception();
-                switch (ConType)
-                {
-                    case 1:
-                        {
-                            if (!Odbcdr.IsClosed)
-                            {
-                                for (int i = 0; i < Odbcdr.FieldCount; i++)
-                                {
-                                    if (Odbcdr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return Convert.ToInt32(Odbcdr[i]);
-                                    }
-                                }
-                            }
-                        } break;
-                    case 2:
-                        {
-                            if (!Odbcdr.IsClosed)
-                            {
-                                for (int i = 0; i < Odbcdr.FieldCount; i++)
-                                {
-                                    if (Odbcdr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return Convert.ToInt32(Odbcdr[i]);
-                                    }
-                                }
-                            }
-                        } break;
-                    case 3:
-                        {
-                            if (!Sqldr.IsClosed)
-                            {
-                                for (int i = 0; i < Sqldr.FieldCount; i++)
-                                {
-                                    if (Sqldr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return Convert.ToInt32(Sqldr[i]);
-                                    }
-                                }
-                            }
-                        } break;
-                }
-                return 0;
+                using (Rfc2898DeriveBytes derivation = new Rfc2898DeriveBytes(input, salt, PasswordIterations, HashAlgorithmName.SHA256))
+                    return derivation.GetBytes(32);
             }
-            catch (Exception x)
+            finally
             {
-                ExError = x;
-                return 0;
+                Array.Clear(input, 0, input.Length);
             }
         }
 
-        public Int64 GetAsInteger64(string Row)
+        public static string CreatePersonalId()
         {
-            try
+            char[] digits = new char[13];
+            using (RandomNumberGenerator random = RandomNumberGenerator.Create())
             {
-                ExError = new Exception();
-                switch (ConType)
+                byte[] buffer = new byte[32];
+                int count = 0;
+                while (count < digits.Length)
                 {
-                    case 1:
-                        {
-                            if (!Odbcdr.IsClosed)
-                            {
-                                for (int i = 0; i < Odbcdr.FieldCount; i++)
-                                {
-                                    if (Odbcdr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return Convert.ToInt64(Odbcdr[i]);
-                                    }
-                                }
-                            }
-                        } break;
-                    case 2:
-                        {
-                            if (!Odbcdr.IsClosed)
-                            {
-                                for (int i = 0; i < Odbcdr.FieldCount; i++)
-                                {
-                                    if (Odbcdr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return Convert.ToInt64(Odbcdr[i]);
-                                    }
-                                }
-                            }
-                        } break;
-                    case 3:
-                        {
-                            if (!Sqldr.IsClosed)
-                            {
-                                for (int i = 0; i < Sqldr.FieldCount; i++)
-                                {
-                                    if (Sqldr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return Convert.ToInt64(Sqldr[i]);
-                                    }
-                                }
-                            }
-                        } break;
+                    random.GetBytes(buffer);
+                    foreach (byte value in buffer)
+                    {
+                        if (value >= 250)
+                            continue;
+                        digits[count++] = (char)('0' + value % 10);
+                        if (count == digits.Length)
+                            break;
+                    }
                 }
-                return 0;
             }
-            catch (Exception x)
-            {
-                ExError = x;
-                return 0;
-            }
-        }
-
-        public float GetAsFloat(string Row)
-        {
-            try
-            {
-                ExError = new Exception();
-                switch (ConType)
-                {
-                    case 1:
-                        {
-                            if (!Odbcdr.IsClosed)
-                            {
-                                for (int i = 0; i < Odbcdr.FieldCount; i++)
-                                {
-                                    if (Odbcdr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return float.Parse(Odbcdr[i].ToString());
-                                    }
-                                }
-                            }
-                        } break;
-                    case 2:
-                        {
-                            if (!Odbcdr.IsClosed)
-                            {
-                                for (int i = 0; i < Odbcdr.FieldCount; i++)
-                                {
-                                    if (Odbcdr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return float.Parse(Odbcdr[i].ToString());
-                                    }
-                                }
-                            }
-                        } break;
-                    case 3:
-                        {
-                            if (!Sqldr.IsClosed)
-                            {
-                                for (int i = 0; i < Sqldr.FieldCount; i++)
-                                {
-                                    if (Sqldr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return float.Parse(Sqldr[i].ToString());
-                                    }
-                                }
-                            }
-                        } break;
-                }
-                return 0;
-            }
-            catch (Exception x)
-            {
-                ExError = x;
-                return 0;
-            }
-        }
-
-        public byte[] GetAsBinary(string Row)
-        {
-            try
-            {
-                ExError = new Exception();
-                switch (ConType)
-                {
-                    case 1:
-                        {
-                            if (!Odbcdr.IsClosed)
-                            {
-                                for (int i = 0; i < Odbcdr.FieldCount; i++)
-                                {
-                                    if (Odbcdr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return (byte[])(Odbcdr[i]);
-                                    }
-                                }
-                            }
-                        } break;
-                    case 2:
-                        {
-                            if (!Odbcdr.IsClosed)
-                            {
-                                for (int i = 0; i < Odbcdr.FieldCount; i++)
-                                {
-                                    if (Odbcdr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return (byte[])(Odbcdr[i]);
-                                    }
-                                }
-                            }
-                        } break;
-                    case 3:
-                        {
-                            if (!Sqldr.IsClosed)
-                            {
-                                for (int i = 0; i < Sqldr.FieldCount; i++)
-                                {
-                                    if (Sqldr.GetName(i).ToUpper() == Row.ToUpper())
-                                    {
-                                        return (byte[])(Sqldr[i]);
-                                    }
-                                }
-                            }
-                        } break;
-                }
-                return null;
-            }
-            catch (Exception x)
-            {
-                ExError = x;
-                return null;
-            }
+            return new String(digits);
         }
     }
 }
