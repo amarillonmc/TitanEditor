@@ -50,8 +50,10 @@ namespace TitanEditor.Character
                 clase = 96;
 
             string character = textBox1.Text;
-            if (character.Length == 0 || Encoding.Default.GetByteCount(character) > 10 ||
-                Encoding.Default.GetString(Encoding.Default.GetBytes(character)) != character ||
+            Encoding gameEncoding = Encoding.GetEncoding(936);
+            byte[] wireName = gameEncoding.GetBytes(character);
+            if (wireName.Length == 0 || wireName.Length > 10 ||
+                gameEncoding.GetString(wireName) != character ||
                 character.IndexOfAny(new char[] { ' ', '\'', '%', '\0' }) >= 0)
                 throw new ArgumentException("Use a character name accepted by the game, up to 10 bytes, without spaces, quotes or percent signs.");
             DBLite.dbMu.Read("CALL WZ_CreateCharacter(?,?,?)", name, character, clase);
